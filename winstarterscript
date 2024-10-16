@@ -349,7 +349,7 @@ choco install insomnia-rest-api-client -y
 # Install GIMP using Chocolatey
 choco install gimp -y
 # Install PHP using Chocolatey
-choco install php --version 7.4 -y
+choco install php -y
 
 # Install Python using Chocolatey
 choco install python -y
