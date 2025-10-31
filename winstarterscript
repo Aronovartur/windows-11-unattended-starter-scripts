@@ -1,3 +1,4 @@
+#requires -RunAsAdministrator
 #this script installs several applications on first windows install and also runs a few cleanup tasks.
 #suppress some errors  
 $ErrorActionPreference = 'SilentlyContinue'
@@ -245,7 +246,7 @@ ForEach ($Service in $ServicesToDisable) {
 	Set-Service "DiagTrack" -StartupType Disabled
 
 # Remove scheduled tasks (example: disable Windows Defender)
-Unregister-ScheduledTask -TaskName "\Microsoft\Windows\Windows Defender\Windows Defender Cache Maintenance"
+Unregister-ScheduledTask -TaskName "Windows Defender Cache Maintenance" -TaskPath "\Microsoft\Windows\Windows Defender\\" -Confirm:$false -ErrorAction SilentlyContinue
 
 Write-Host "Windows 10 debloating complete. Restart your computer for changes to take effect."
 
@@ -278,10 +279,10 @@ Write-Host "Changes have been made. Restart your computer for the changes to tak
 # Check if Chocolatey is already installed
 if (-Not (Test-Path 'C:\ProgramData\chocolatey\choco.exe')) {
     # Install Chocolatey
-    Set-ExecutionPolicy Bypass -Scope Process -Force; iex ((New-Object System.Net.WebClient).DownloadString('https://chocolatey.org/install.ps1'))
+    Set-ExecutionPolicy Bypass -Scope Process -Force; iex ((New-Object System.Net.WebClient).DownloadString('https://community.chocolatey.org/install.ps1'))
 
     # Check if Chocolatey installation was successful
-    if ($LASTEXITCODE -eq 0) {
+    if (Test-Path 'C:\ProgramData\chocolatey\choco.exe') {
         Write-Host "Chocolatey has been successfully installed."
     }
     else {
@@ -412,7 +413,7 @@ Set-ItemProperty -Path $registryPath -Name "MUIVerb" -Value "Open this folder in
 New-Item -Path "$registryPath\command" -Force
 
 # Set the command to launch Windows Terminal in administrator mode (modify the command as needed)
-Set-ItemProperty -Path "$registryPath\command" -Name "(Default)" -Value "$command"
+Set-Item -Path "$registryPath\command" -Value $command
 
 Write-Host "The 'Open this folder in terminal' option has been added to the right-click menu."
 
