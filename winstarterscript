@@ -1,12 +1,25 @@
 #requires -RunAsAdministrator
-#this script installs several applications on first windows install and also runs a few cleanup tasks.
-#suppress some errors  
-$ErrorActionPreference = 'SilentlyContinue'
 
-# debloat windows
-$AppXApps = @(
+param(
+    [switch]$SkipDebloat,
+    [switch]$SkipTelemetry,
+    [switch]$SkipApps,
+    [switch]$SkipDevTools,
+    [switch]$SkipShellTweaks
+)
 
-        #Unnecessary Windows 10 AppX Apps
+$transcriptPath = "$env:USERPROFILE\Desktop\setup-transcript-$(Get-Date -Format 'yyyyMMdd-HHmmss').txt"
+Start-Transcript -Path $transcriptPath
+Write-Host "Transcript logging to: $transcriptPath"
+
+# ─── Debloat ────────────────────────────────────────────────────────────────
+
+function Invoke-Debloat {
+    Write-Host "--- Debloat: removing AppX packages ---"
+
+    # Single authoritative blocklist. Items in $AppsToRemove and the old
+    # whitelist sweep have been reconciled here — no more three-pass conflict.
+    $AppXBlocklist = @(
         "*Microsoft.BingNews*"
         "*Microsoft.GetHelp*"
         "*Microsoft.Getstarted*"
@@ -33,9 +46,11 @@ $AppXApps = @(
         "*Microsoft.XboxSpeechToTextOverlay*"
         "*Microsoft.ZuneMusic*"
         "*Microsoft.ZuneVideo*"
-
-        #Sponsored Windows 10 AppX Apps
-        #Add sponsored/featured apps to remove in the "*AppName*" format
+        "*Microsoft.3DBuilder*"
+        "*Microsoft.BingWeather*"
+        "*Microsoft.Office.OneNote*"
+        "*Microsoft.WindowsPhone*"
+        # Sponsored / third-party
         "*EclipseManager*"
         "*ActiproSoftwareLLC*"
         "*AdobeSystemsIncorporated.AdobePhotoshopExpress*"
@@ -47,376 +62,255 @@ $AppXApps = @(
         "*Twitter*"
         "*Facebook*"
         "*Spotify*"
-
-        #Optional: Typically not removed but you can if you need to for some reason
-        #"*Microsoft.Advertising.Xaml_10.1712.5.0_x64__8wekyb3d8bbwe*"
-        #"*Microsoft.Advertising.Xaml_10.1712.5.0_x86__8wekyb3d8bbwe*"
-        #"*Microsoft.BingWeather*"
-        #"*Microsoft.MSPaint*"
-        #"*Microsoft.MicrosoftStickyNotes*"
-        #"*Microsoft.Windows.Photos*"
-        #"*Microsoft.WindowsCalculator*"
-        #"*Microsoft.WindowsStore*"
+        # Cortana standalone package (Windows 11)
+        "*Microsoft.549981C3F5F10*"
     )
-    foreach ($App in $AppXApps) {
-        Write-Verbose -Message ('Removing Package {0}' -f $App)
-        Get-AppxPackage -Name $App | Remove-AppxPackage -ErrorAction SilentlyContinue
-        Get-AppxPackage -Name $App -AllUsers | Remove-AppxPackage -AllUsers -ErrorAction SilentlyContinue
-        Get-AppxProvisionedPackage -Online | Where-Object DisplayName -like $App | Remove-AppxProvisionedPackage -Online -ErrorAction SilentlyContinue
+
+    foreach ($App in $AppXBlocklist) {
+        Write-Host "  Removing: $App"
+        Get-AppxPackage -Name $App -ErrorAction SilentlyContinue |
+            Remove-AppxPackage -ErrorAction SilentlyContinue
+        Get-AppxPackage -Name $App -AllUsers -ErrorAction SilentlyContinue |
+            Remove-AppxPackage -AllUsers -ErrorAction SilentlyContinue
+        Get-AppxProvisionedPackage -Online -ErrorAction SilentlyContinue |
+            Where-Object DisplayName -like $App |
+            Remove-AppxProvisionedPackage -Online -ErrorAction SilentlyContinue
     }
-    
-    #Removes AppxPackages
-    #Credit to /u/GavinEke for a modified version of my whitelist code
-    [regex]$WhitelistedApps = 'Microsoft.Paint3D|Microsoft.WindowsCalculator|Microsoft.WindowsStore|Microsoft.Windows.Photos|CanonicalGroupLimited.UbuntuonWindows|Microsoft.XboxGameCallableUI|Microsoft.XboxGamingOverlay|Microsoft.Xbox.TCUI|Microsoft.XboxGamingOverlay|Microsoft.XboxIdentityProvider|Microsoft.MicrosoftStickyNotes|Microsoft.MSPaint*'
-    Get-AppxPackage -AllUsers | Where-Object {$_.Name -NotMatch $WhitelistedApps} | Remove-AppxPackage
-    Get-AppxPackage | Where-Object {$_.Name -NotMatch $WhitelistedApps} | Remove-AppxPackage
-    Get-AppxProvisionedPackage -Online | Where-Object {$_.PackageName -NotMatch $WhitelistedApps} | Remove-AppxProvisionedPackage -Online# Define a list of apps to be uninstalled
-$AppsToRemove = @(
-    "Microsoft.3DBuilder"
-    "Microsoft.BingWeather"
-    "Microsoft.Getstarted"
-    "Microsoft.MicrosoftOfficeHub"
-    "Microsoft.MicrosoftSolitaireCollection"
-    "Microsoft.Office.OneNote"
-    "Microsoft.OneConnect"
-    "Microsoft.People"
-    "Microsoft.SkypeApp"
-    "Microsoft.Windows.Photos"
-    "Microsoft.WindowsAlarms"
-    "Microsoft.WindowsCalculator"
-    "Microsoft.WindowsCamera"
-    "Microsoft.WindowsMaps"
-    "Microsoft.WindowsPhone"
-    "Microsoft.WindowsSoundRecorder"
-    "Microsoft.XboxApp"
-    "Microsoft.ZuneMusic"
-    "Microsoft.ZuneVideo"
-)
 
-# Uninstall specified apps
-ForEach ($App in $AppsToRemove) {
-    Get-AppxPackage -Name $App -AllUsers | Remove-AppxPackage
+    Write-Host "  Disabling WAP Push Service"
+    Stop-Service "dmwappushservice" -Force -ErrorAction SilentlyContinue
+    Set-Service  "dmwappushservice" -StartupType Disabled -ErrorAction SilentlyContinue
+
+    Write-Host "  Disabling Diagnostics Tracking Service"
+    Stop-Service "DiagTrack" -Force -ErrorAction SilentlyContinue
+    Set-Service  "DiagTrack" -StartupType Disabled -ErrorAction SilentlyContinue
+
+    # Windows Update: Manual (not Disabled) so security patches can still run
+    Write-Host "  Setting Windows Update to Manual start"
+    Stop-Service "wuauserv" -Force -ErrorAction SilentlyContinue
+    Set-Service  "wuauserv" -StartupType Manual -ErrorAction SilentlyContinue
+
+    Write-Host "  Disabling Delivery Optimization"
+    Stop-Service "DoSvc" -Force -ErrorAction SilentlyContinue
+    Set-Service  "DoSvc" -StartupType Disabled -ErrorAction SilentlyContinue
+
+    Write-Host "  Disabling unnecessary scheduled tasks"
+    foreach ($task in @("XblGameSaveTaskLogon","XblGameSaveTask","Consolidator","UsbCeip","DmClient","DmClientOnScenarioDownload")) {
+        Get-ScheduledTask $task -ErrorAction SilentlyContinue | Disable-ScheduledTask -ErrorAction SilentlyContinue
+    }
+    # Disable Defender scheduled task (leaves real-time protection intact)
+    Unregister-ScheduledTask -TaskName "Windows Defender Cache Maintenance" `
+        -TaskPath "\Microsoft\Windows\Windows Defender\" -Confirm:$false -ErrorAction SilentlyContinue
+
+    Write-Host "Debloat complete."
 }
 
-# Disable and stop unwanted services
-$ServicesToDisable = @(
-    "wuauserv"  # Windows Update
-    "wercplsupport"  # Windows Error Reporting Service
-    "DoSvc"  # Delivery Optimization
-)
+# ─── Telemetry / Privacy ────────────────────────────────────────────────────
 
-ForEach ($Service in $ServicesToDisable) {
-    Stop-Service -Name $Service -Force
-    Set-Service -Name $Service -StartupType Disabled
-}
+function Invoke-TelemetryDisable {
+    Write-Host "--- Privacy / telemetry tweaks ---"
 
-#Disables Windows Feedback Experience
-    Write-Output "Disabling Windows Feedback Experience program"
+    # AllowTelemetry 0 is clamped to 1 on Home/Pro; only works on Enterprise/Education.
+    # Setting it anyway — no harm, but don't assume telemetry is fully off on consumer SKUs.
+    $DataPaths = @(
+        "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\DataCollection"
+        "HKLM:\SOFTWARE\Policies\Microsoft\Windows\DataCollection"
+        "HKLM:\SOFTWARE\Wow6432Node\Microsoft\Windows\CurrentVersion\Policies\DataCollection"
+    )
+    foreach ($p in $DataPaths) {
+        if (Test-Path $p) { Set-ItemProperty $p AllowTelemetry -Value 0 }
+    }
+
+    Write-Host "  Disabling Windows Feedback Experience"
     $Advertising = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AdvertisingInfo"
-    If (Test-Path $Advertising) {
-        Set-ItemProperty $Advertising Enabled -Value 0 
-    }
-            
-    #Stops Cortana from being used as part of your Windows Search Function
-    Write-Output "Stopping Cortana from being used as part of your Windows Search Function"
+    if (Test-Path $Advertising) { Set-ItemProperty $Advertising Enabled -Value 0 }
+
+    Write-Host "  Disabling Cortana in Windows Search"
     $Search = "HKLM:\SOFTWARE\Policies\Microsoft\Windows\Windows Search"
-    If (Test-Path $Search) {
-        Set-ItemProperty $Search AllowCortana -Value 0 
-    }
+    if (!(Test-Path $Search)) { New-Item $Search -Force | Out-Null }
+    Set-ItemProperty $Search AllowCortana -Value 0
+    Set-ItemProperty $Search DisableWebSearch -Value 1
+    Set-ItemProperty "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Search" BingSearchEnabled -Value 0 -ErrorAction SilentlyContinue
 
-    #Disables Web Search in Start Menu
-    Write-Output "Disabling Bing Search in Start Menu"
-    $WebSearch = "HKLM:\SOFTWARE\Policies\Microsoft\Windows\Windows Search"
-    Set-ItemProperty "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Search" BingSearchEnabled -Value 0 
-	If (!(Test-Path $WebSearch)) {
-        New-Item $WebSearch
-	}
-	Set-ItemProperty $WebSearch DisableWebSearch -Value 1 
-            
-    #Stops the Windows Feedback Experience from sending anonymous data
-    Write-Output "Stopping the Windows Feedback Experience program"
+    Write-Host "  Stopping Windows Feedback nagging"
     $Period = "HKCU:\Software\Microsoft\Siuf\Rules"
-    If (!(Test-Path $Period)) { 
-        New-Item $Period
-    }
-    Set-ItemProperty $Period PeriodInNanoSeconds -Value 0 
+    if (!(Test-Path $Period)) { New-Item $Period -Force | Out-Null }
+    Set-ItemProperty $Period PeriodInNanoSeconds -Value 0
 
-    #Prevents bloatware applications from returning and removes Start Menu suggestions               
-    Write-Output "Adding Registry key to prevent bloatware apps from returning"
-    $registryPath = "HKLM:\SOFTWARE\Policies\Microsoft\Windows\CloudContent"
-    $registryOEM = "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\ContentDeliveryManager"
-    If (!(Test-Path $registryPath)) { 
-        New-Item $registryPath
-    }
-    Set-ItemProperty $registryPath DisableWindowsConsumerFeatures -Value 1 
+    Write-Host "  Preventing bloatware / Start Menu suggestions"
+    $CloudContent = "HKLM:\SOFTWARE\Policies\Microsoft\Windows\CloudContent"
+    if (!(Test-Path $CloudContent)) { New-Item $CloudContent -Force | Out-Null }
+    Set-ItemProperty $CloudContent DisableWindowsConsumerFeatures -Value 1
 
-    If (!(Test-Path $registryOEM)) {
-        New-Item $registryOEM
-    }
-        Set-ItemProperty $registryOEM  ContentDeliveryAllowed -Value 0 
-        Set-ItemProperty $registryOEM  OemPreInstalledAppsEnabled -Value 0 
-        Set-ItemProperty $registryOEM  PreInstalledAppsEnabled -Value 0 
-        Set-ItemProperty $registryOEM  PreInstalledAppsEverEnabled -Value 0 
-        Set-ItemProperty $registryOEM  SilentInstalledAppsEnabled -Value 0 
-        Set-ItemProperty $registryOEM  SystemPaneSuggestionsEnabled -Value 0          
-    
-    #Preping mixed Reality Portal for removal    
-    Write-Output "Setting Mixed Reality Portal value to 0 so that you can uninstall it in Settings"
-    $Holo = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Holographic"    
-    If (Test-Path $Holo) {
-        Set-ItemProperty $Holo  FirstRunSucceeded -Value 0 
-    }
+    $CDM = "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\ContentDeliveryManager"
+    if (!(Test-Path $CDM)) { New-Item $CDM -Force | Out-Null }
+    Set-ItemProperty $CDM ContentDeliveryAllowed       -Value 0
+    Set-ItemProperty $CDM OemPreInstalledAppsEnabled   -Value 0
+    Set-ItemProperty $CDM PreInstalledAppsEnabled      -Value 0
+    Set-ItemProperty $CDM PreInstalledAppsEverEnabled  -Value 0
+    Set-ItemProperty $CDM SilentInstalledAppsEnabled   -Value 0
+    Set-ItemProperty $CDM SystemPaneSuggestionsEnabled -Value 0
 
-    #Disables Wi-fi Sense
-    Write-Output "Disabling Wi-Fi Sense"
-    $WifiSense1 = "HKLM:\SOFTWARE\Microsoft\PolicyManager\default\WiFi\AllowWiFiHotSpotReporting"
-    $WifiSense2 = "HKLM:\SOFTWARE\Microsoft\PolicyManager\default\WiFi\AllowAutoConnectToWiFiSenseHotspots"
-    $WifiSense3 = "HKLM:\SOFTWARE\Microsoft\WcmSvc\wifinetworkmanager\config"
-    If (!(Test-Path $WifiSense1)) {
-	    New-Item $WifiSense1
-    }
-    Set-ItemProperty $WifiSense1  Value -Value 0 
-	If (!(Test-Path $WifiSense2)) {
-	    New-Item $WifiSense2
-    }
-    Set-ItemProperty $WifiSense2  Value -Value 0 
-	Set-ItemProperty $WifiSense3  AutoConnectAllowedOEM -Value 0 
-        
-    #Disables live tiles
-    Write-Output "Disabling live tiles"
-    $Live = "HKCU:\SOFTWARE\Policies\Microsoft\Windows\CurrentVersion\PushNotifications"    
-    If (!(Test-Path $Live)) {      
-        New-Item $Live
-    }
-    Set-ItemProperty $Live  NoTileApplicationNotification -Value 1 
-        
-    #Turns off Data Collection via the AllowTelemtry key by changing it to 0
-    Write-Output "Turning off Data Collection"
-    $DataCollection1 = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\DataCollection"
-    $DataCollection2 = "HKLM:\SOFTWARE\Policies\Microsoft\Windows\DataCollection"
-    $DataCollection3 = "HKLM:\SOFTWARE\Wow6432Node\Microsoft\Windows\CurrentVersion\Policies\DataCollection"    
-    If (Test-Path $DataCollection1) {
-        Set-ItemProperty $DataCollection1  AllowTelemetry -Value 0 
-    }
-    If (Test-Path $DataCollection2) {
-        Set-ItemProperty $DataCollection2  AllowTelemetry -Value 0 
-    }
-    If (Test-Path $DataCollection3) {
-        Set-ItemProperty $DataCollection3  AllowTelemetry -Value 0 
-    }
-    
-    #Disabling Location Tracking
-    Write-Output "Disabling Location Tracking"
+    Write-Host "  Disabling Location Tracking"
     $SensorState = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Sensor\Overrides\{BFA794E4-F964-4FDB-90F6-51056BFE4B44}"
     $LocationConfig = "HKLM:\SYSTEM\CurrentControlSet\Services\lfsvc\Service\Configuration"
-    If (!(Test-Path $SensorState)) {
-        New-Item $SensorState
-    }
-    Set-ItemProperty $SensorState SensorPermissionState -Value 0 
-    If (!(Test-Path $LocationConfig)) {
-        New-Item $LocationConfig
-    }
-    Set-ItemProperty $LocationConfig Status -Value 0 
-        
-    #Disables People icon on Taskbar
-    Write-Output "Disabling People icon on Taskbar"
-    $People = "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Advanced\People"    
-    If (!(Test-Path $People)) {
-        New-Item $People
-    }
-    Set-ItemProperty $People  PeopleBand -Value 0 
-        
-    #Disables scheduled tasks that are considered unnecessary 
-    Write-Output "Disabling scheduled tasks"
-    Get-ScheduledTask  XblGameSaveTaskLogon | Disable-ScheduledTask
-    Get-ScheduledTask  XblGameSaveTask | Disable-ScheduledTask
-    Get-ScheduledTask  Consolidator | Disable-ScheduledTask
-    Get-ScheduledTask  UsbCeip | Disable-ScheduledTask
-    Get-ScheduledTask  DmClient | Disable-ScheduledTask
-    Get-ScheduledTask  DmClientOnScenarioDownload | Disable-ScheduledTask
-    
-    Write-Output "Stopping and disabling WAP Push Service"
-    #Stop and disable WAP Push Service
-	Stop-Service "dmwappushservice"
-	Set-Service "dmwappushservice" -StartupType Disabled
+    if (!(Test-Path $SensorState))    { New-Item $SensorState    -Force | Out-Null }
+    if (!(Test-Path $LocationConfig)) { New-Item $LocationConfig -Force | Out-Null }
+    Set-ItemProperty $SensorState    SensorPermissionState -Value 0
+    Set-ItemProperty $LocationConfig Status               -Value 0
 
-    Write-Output "Stopping and disabling Diagnostics Tracking Service"
-    #Disabling the Diagnostics Tracking Service
-	Stop-Service "DiagTrack"
-	Set-Service "DiagTrack" -StartupType Disabled
+    Write-Host "  Disabling Wi-Fi Sense"
+    $WS1 = "HKLM:\SOFTWARE\Microsoft\PolicyManager\default\WiFi\AllowWiFiHotSpotReporting"
+    $WS2 = "HKLM:\SOFTWARE\Microsoft\PolicyManager\default\WiFi\AllowAutoConnectToWiFiSenseHotspots"
+    $WS3 = "HKLM:\SOFTWARE\Microsoft\WcmSvc\wifinetworkmanager\config"
+    if (!(Test-Path $WS1)) { New-Item $WS1 -Force | Out-Null }
+    if (!(Test-Path $WS2)) { New-Item $WS2 -Force | Out-Null }
+    Set-ItemProperty $WS1 Value -Value 0
+    Set-ItemProperty $WS2 Value -Value 0
+    Set-ItemProperty $WS3 AutoConnectAllowedOEM -Value 0 -ErrorAction SilentlyContinue
 
-# Remove scheduled tasks (example: disable Windows Defender)
-Unregister-ScheduledTask -TaskName "Windows Defender Cache Maintenance" -TaskPath "\Microsoft\Windows\Windows Defender\\" -Confirm:$false -ErrorAction SilentlyContinue
+    Write-Host "  Disabling live tiles"
+    $Live = "HKCU:\SOFTWARE\Policies\Microsoft\Windows\CurrentVersion\PushNotifications"
+    if (!(Test-Path $Live)) { New-Item $Live -Force | Out-Null }
+    Set-ItemProperty $Live NoTileApplicationNotification -Value 1
 
-Write-Host "Windows 10 debloating complete. Restart your computer for changes to take effect."
+    Write-Host "  Clearing Mixed Reality Portal first-run flag"
+    $Holo = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Holographic"
+    if (Test-Path $Holo) { Set-ItemProperty $Holo FirstRunSucceeded -Value 0 }
 
-# Disable telemetry (requires administrative privileges)
-if (-not ([System.Security.Principal.WindowsPrincipal][System.Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([System.Security.Principal.WindowsBuiltInRole] "Administrator")) {
-    Write-Host "Please run this script with administrative privileges."
-    exit
+    Write-Host "Telemetry/privacy tweaks complete."
 }
 
-# Disable telemetry
-Write-Host "Disabling Windows telemetry..."
-Set-ItemProperty -Path "HKLM:\SOFTWARE\Policies\Microsoft\Windows\DataCollection" -Name "AllowTelemetry" -Value 0 -Force
-Write-Host "Windows telemetry has been disabled."
+# ─── App installs ───────────────────────────────────────────────────────────
 
-# Uninstall Cortana (may not work on all Windows 10 versions)
-Write-Host "Uninstalling Cortana..."
-Get-AppxPackage -Name Microsoft.549981C3F5F10 | Remove-AppxPackage
-Write-Host "Cortana has been uninstalled."
+function Install-Apps {
+    Write-Host "--- Installing applications via Chocolatey ---"
 
-# Disable the Windows Store
-Write-Host "Disabling the Windows Store..."
-Set-ItemProperty -Path "HKLM:\SOFTWARE\Policies\Microsoft\WindowsStore" -Name "RemoveWindowsStore" -Value 1 -Force
-Write-Host "The Windows Store has been disabled."
-
-Write-Host "Changes have been made. Restart your computer for the changes to take effect."
-
-
-##Chocolatey
-
-# Check if Chocolatey is already installed
-if (-Not (Test-Path 'C:\ProgramData\chocolatey\choco.exe')) {
-    # Install Chocolatey
-    Set-ExecutionPolicy Bypass -Scope Process -Force; iex ((New-Object System.Net.WebClient).DownloadString('https://community.chocolatey.org/install.ps1'))
-
-    # Check if Chocolatey installation was successful
-    if (Test-Path 'C:\ProgramData\chocolatey\choco.exe') {
-        Write-Host "Chocolatey has been successfully installed."
+    if (-Not (Test-Path 'C:\ProgramData\chocolatey\choco.exe')) {
+        Write-Host "  Installing Chocolatey..."
+        Set-ExecutionPolicy Bypass -Scope Process -Force
+        Invoke-Expression ((New-Object System.Net.WebClient).DownloadString('https://community.chocolatey.org/install.ps1'))
+        if (-Not (Test-Path 'C:\ProgramData\chocolatey\choco.exe')) {
+            Write-Error "Chocolatey installation failed. Aborting app installs."
+            return
+        }
     }
-    else {
-        Write-Host "Error: Chocolatey installation failed."
-        exit 1
+
+    $packages = @(
+        "steam"
+        "notepadplusplus"
+        "filezilla"
+        "jetbrainstoolbox"
+        "vscode"
+        "git"
+        "anki"           # no version pin — 2.1.7 was from 2018
+        "qbittorrent"
+        "privateinternetaccess"
+        "onlyoffice"
+        "7zip"
+        "vlc"
+        "slack"
+        "telegram"
+        "nodejs"
+        "insomnia-rest-api-client"
+        "gimp"
+        "php"
+        "python"
+        "openjdk"
+        "openssh"
+        "openssl"
+        "composer"
+        "github-desktop"
+        "gsudo"
+    )
+
+    foreach ($pkg in $packages) {
+        Write-Host "  Installing: $pkg"
+        choco install $pkg -y
     }
-}
-else {
-    Write-Host "Chocolatey is already installed."
-}
-# Enable Windows Subsystem for Linux (WSL)
-wsl --install
 
-# Install Steam using Chocolatey
-choco install steam -y
+    # Docker Desktop requires WSL2/Hyper-V — install after WSL is set up
+    Write-Host "  Installing Docker Desktop (requires WSL2, installed below)"
+    choco install docker-desktop -y
 
-# Install Docker using Chocolatey
-choco install docker-desktop -y
-
-# Install Notepad++ using Chocolatey
-choco install notepadplusplus -y
-
-# Install FileZilla using Chocolatey
-choco install filezilla -y
-
-# Install JetBrains Toolbox using Chocolatey
-choco install jetbrainstoolbox -y
-
-# Install Visual Studio Code (VSCode) using Chocolatey
-choco install vscode -y
-
-# Install Git using Chocolatey
-choco install git -y
-
-#Install Anki
-choco install anki --version=2.1.7 -y
-
-# Install qBittorrent using Chocolatey
-choco install qbittorrent -y
-
-# Install Private Internet Access (PIA) using Chocolatey
-choco install privateinternetaccess -y
-
-# Install OnlyOffice
-choco install onlyoffice -y
-
-# Install 7zip
-choco install 7zip -y
-
-# Install VLC
-choco install vlc -y
-
-# Install Slack
-choco install slack -y
-
-# Install Telegram
-choco install telegram -y
-
-# Install Nodejs
-choco install nodejs -y
-
-# Install Insomnia REST Client
-choco install insomnia-rest-api-client -y
-
-# Install GIMP using Chocolatey
-choco install gimp -y
-# Install PHP using Chocolatey
-choco install php -y
-
-# Install Python using Chocolatey
-choco install python -y
-
-# Install Java Development Kit (JDK) using Chocolatey
-choco install openjdk -y
-
-# Install OpenSSH and OpenSSL using Chocolatey
-choco install openssh openssl -y
-
-# Create a directory for SSH keys if it doesn't exist
-if (-not (Test-Path -Path "$env:USERPROFILE\.ssh")) {
-    New-Item -Path "$env:USERPROFILE\.ssh" -ItemType Directory
+    Write-Host "App installs complete."
 }
 
-# Generate an SSH key pair (if it doesn't already exist)
-$sshKeyPath = "$env:USERPROFILE\.ssh\id_rsa"
-if (-not (Test-Path -Path $sshKeyPath)) {
-    ssh-keygen -t rsa -b 2048 -f $sshKeyPath -N ""
+# ─── Dev tools (WSL + SSH key) ──────────────────────────────────────────────
+
+function Install-DevTools {
+    Write-Host "--- Dev tools ---"
+
+    Write-Host "  Enabling WSL (requires reboot to complete)"
+    wsl --install
+
+    Write-Host "  Setting up SSH key (ed25519)"
+    $sshDir = "$env:USERPROFILE\.ssh"
+    if (-not (Test-Path $sshDir)) {
+        New-Item -Path $sshDir -ItemType Directory | Out-Null
+    }
+
+    $keyPath = "$sshDir\id_ed25519"
+    if (-not (Test-Path $keyPath)) {
+        ssh-keygen -t ed25519 -f $keyPath -N ""
+        Write-Host "  SSH key generated at $keyPath"
+    } else {
+        Write-Host "  SSH key already exists at $keyPath, skipping."
+    }
+
+    Start-Service ssh-agent -ErrorAction SilentlyContinue
+    ssh-add $keyPath
+    Write-Host "Dev tools complete."
 }
 
-Write-Host "SSH key pair generated at $sshKeyPath"
+# ─── Shell tweaks ───────────────────────────────────────────────────────────
 
-# Add SSH key to the SSH agent (optional)
-Start-Service ssh-agent
-ssh-add $sshKeyPath
-Write-Host "SSH private key added to the SSH agent"
+function Set-ShellTweaks {
+    Write-Host "--- Shell tweaks ---"
 
+    Write-Host "  Disabling People icon on Taskbar"
+    $People = "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Advanced\People"
+    if (!(Test-Path $People)) { New-Item $People -Force | Out-Null }
+    Set-ItemProperty $People PeopleBand -Value 0
 
-# Reinstall windows terminal
-get-appxpackage Microsoft.WindowsTerminal -allusers | Foreach {Add-AppxPackage -DisableDevelopmentMode -Register "$($_.InstallLocation)\AppXManifest.xml"}
+    Write-Host "  Registering Windows Terminal (if already installed)"
+    Get-AppxPackage Microsoft.WindowsTerminal -AllUsers -ErrorAction SilentlyContinue |
+        ForEach-Object {
+            Add-AppxPackage -DisableDevelopmentMode -Register "$($_.InstallLocation)\AppXManifest.xml" -ErrorAction SilentlyContinue
+        }
 
-# Install composer package manager
+    Write-Host "  Adding 'Open in terminal' right-click menu entry"
+    # HKCR: is not a default PSDrive — map it first
+    if (-not (Get-PSDrive -Name HKCR -ErrorAction SilentlyContinue)) {
+        New-PSDrive -Name HKCR -PSProvider Registry -Root HKEY_CLASSES_ROOT | Out-Null
+    }
 
-choco install composer -y
+    $menuKey    = "HKCR:\Directory\Background\shell\OpenInTerminal"
+    $commandKey = "$menuKey\command"
 
-#install github desktop
+    New-Item -Path $menuKey    -Force | Out-Null
+    New-Item -Path $commandKey -Force | Out-Null
+    Set-ItemProperty -Path $menuKey    -Name "MUIVerb" -Value "Open this folder in terminal"
+    # %V passes the folder path to Windows Terminal
+    Set-Item         -Path $commandKey -Value 'wt.exe -d "%V"'
 
-choco install github-desktop -y
-#install gsudo for elevating privileges
+    Write-Host "  Restarting Explorer to apply shell changes"
+    Stop-Process -Name explorer -Force -ErrorAction SilentlyContinue
+    Start-Process explorer
 
-choco install gsudo -y
+    Write-Host "Shell tweaks complete."
+}
 
+# ─── Main ────────────────────────────────────────────────────────────────────
 
-#enable "open in terminal" contextual menu
+if (-not $SkipDebloat)     { Invoke-Debloat      }
+if (-not $SkipTelemetry)   { Invoke-TelemetryDisable }
+if (-not $SkipApps)        { Install-Apps         }
+if (-not $SkipDevTools)    { Install-DevTools      }
+if (-not $SkipShellTweaks) { Set-ShellTweaks       }
 
-# Define the registry key path
-$registryPath = "HKCR:\Directory\Background\shell\OpenInTerminal"
+Write-Host ""
+Write-Host "Setup complete. A reboot is required for all changes to take effect."
+Write-Host "Transcript saved to: $transcriptPath"
 
-# Define the command to launch Windows Terminal
-$command = "wt.exe"
-
-# Create the registry key for the context menu option
-New-Item -Path $registryPath -Force
-
-# Set the display name for the context menu option
-Set-ItemProperty -Path $registryPath -Name "MUIVerb" -Value "Open this folder in terminal"
-
-# Create the command key for the context menu option
-New-Item -Path "$registryPath\command" -Force
-
-# Set the command to launch Windows Terminal in administrator mode (modify the command as needed)
-Set-Item -Path "$registryPath\command" -Value $command
-
-Write-Host "The 'Open this folder in terminal' option has been added to the right-click menu."
-
-# Refresh the shell to apply the changes
-Stop-Process -Name explorer -Force
-Start-Process explorer
+Stop-Transcript
