@@ -196,33 +196,30 @@ function Install-Apps {
         }
     }
 
-    $packages = @(
-        "steam"
-        "notepadplusplus"
-        "filezilla"
-        "jetbrainstoolbox"
-        "vscode"
-        "git"
-        "anki"           # no version pin — 2.1.7 was from 2018
-        "qbittorrent"
-        "privateinternetaccess"
-        "onlyoffice"
-        "7zip"
-        "vlc"
-        "slack"
-        "telegram"
-        "nodejs"
-        "insomnia-rest-api-client"
-        "gimp"
-        "php"
-        "python"
-        "openjdk"
-        "openssh"
-        "openssl"
-        "composer"
-        "github-desktop"
-        "gsudo"
-    )
+$packages = @(
+    "steam"
+    "notepadplusplus"
+    "jetbrainstoolbox"
+    "vscode"
+    "git"
+    "qbittorrent"
+    "privateinternetaccess"
+    "onlyoffice"
+    "7zip"
+    "vlc"
+    "gimp"
+    "nodejs"
+    "php"
+    "python"
+    "openjdk"
+    "openssh"
+    "openssl"
+    "composer"
+    "github-desktop"
+    "gsudo"
+    "claude"
+    "postman"
+)
 
     foreach ($pkg in $packages) {
         Write-Host "  Installing: $pkg"
