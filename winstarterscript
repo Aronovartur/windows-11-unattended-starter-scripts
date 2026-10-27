@@ -217,13 +217,34 @@ $packages = @(
     "composer"
     "github-desktop"
     "gsudo"
-    "claude"
     "postman"
 )
 
     foreach ($pkg in $packages) {
         Write-Host "  Installing: $pkg"
         choco install $pkg -y
+    }
+
+    # AI apps via winget (not reliably packaged on Chocolatey).
+    # Each entry: Id, Source. A failed/unknown ID only warns; it does not stop the script.
+    Write-Host "  Installing AI apps via winget"
+    $wingetApps = @(
+        @{ Name = "Claude Desktop"; Id = "Anthropic.Claude";     Source = "winget"  }
+        @{ Name = "Claude CLI";     Id = "Anthropic.ClaudeCode"; Source = "winget"  }
+        @{ Name = "ChatGPT Desktop"; Id = "9NT1R1C2HH7J";        Source = "msstore" }
+        @{ Name = "Gemini Desktop"; Id = "Google.Gemini";        Source = "winget"  }
+    )
+    if (Get-Command winget -ErrorAction SilentlyContinue) {
+        foreach ($app in $wingetApps) {
+            Write-Host "  Installing: $($app.Name) ($($app.Id))"
+            winget install --id $app.Id --exact --source $app.Source `
+                --accept-package-agreements --accept-source-agreements --silent
+            if ($LASTEXITCODE -ne 0) {
+                Write-Warning "  $($app.Name) install failed (exit $LASTEXITCODE). Check the ID with: winget search <name>"
+            }
+        }
+    } else {
+        Write-Warning "winget not found; skipping AI apps."
     }
 
     # Docker Desktop requires WSL2/Hyper-V — install after WSL is set up

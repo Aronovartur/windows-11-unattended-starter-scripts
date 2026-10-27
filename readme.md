@@ -39,6 +39,12 @@ This script is intended for fresh Windows 11 Pro installations. It removes prein
 - GitHub Desktop
 - gsudo
 
+### AI apps (via winget)
+- Claude Desktop
+- Claude CLI (Claude Code)
+- ChatGPT Desktop (Microsoft Store)
+- Gemini Desktop
+
 ### Requirements
 - Run in PowerShell as Administrator (script enforces elevation)
 - Internet access for Chocolatey and package downloads
