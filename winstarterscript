@@ -269,15 +269,29 @@ function Install-DevTools {
     }
 
     $keyPath = "$sshDir\id_ed25519"
+    # Chocolatey's PATH update doesn't reach this session; fall back to the in-box OpenSSH
+    $sshKeygen = (Get-Command ssh-keygen -ErrorAction SilentlyContinue).Source
+    if (-not $sshKeygen) { $sshKeygen = "$env:SystemRoot\System32\OpenSSH\ssh-keygen.exe" }
+    $sshAdd = (Get-Command ssh-add -ErrorAction SilentlyContinue).Source
+    if (-not $sshAdd) { $sshAdd = "$env:SystemRoot\System32\OpenSSH\ssh-add.exe" }
+
+    $keyPath = "$sshDir\id_ed25519"
     if (-not (Test-Path $keyPath)) {
-        ssh-keygen -t ed25519 -f $keyPath -N ""
-        Write-Host "  SSH key generated at $keyPath"
+        # '""' because Windows PowerShell 5.1 drops a bare "" argument to native commands
+        & $sshKeygen -t ed25519 -f $keyPath -N '""'
+        if ($LASTEXITCODE -eq 0) {
+            Write-Host "  SSH key generated at $keyPath"
+        } else {
+            Write-Warning "  ssh-keygen failed (exit $LASTEXITCODE)"
+        }
     } else {
         Write-Host "  SSH key already exists at $keyPath, skipping."
     }
 
+    # ssh-agent is Disabled by default on Windows
+    Set-Service ssh-agent -StartupType Manual -ErrorAction SilentlyContinue
     Start-Service ssh-agent -ErrorAction SilentlyContinue
-    ssh-add $keyPath
+    if (Test-Path $keyPath) { & $sshAdd $keyPath }
     Write-Host "Dev tools complete."
 }
 
